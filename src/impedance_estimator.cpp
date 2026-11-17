@@ -22,6 +22,7 @@ ImpedanceEstimator::ImpedanceEstimator(uint window_size, uint axis, double delta
 {
   if (window_size < kParamsDim) window_ = kParamsDim;
 
+  // State Variable Filter (SVF)
   double svf_wn_ = 80.0;
   double svf_zeta_ = 0.707;
 
@@ -37,14 +38,14 @@ ImpedanceEstimator::ImpedanceEstimator(uint window_size, uint axis, double delta
   fint_stack_ = Eigen::VectorXd::Zero(window_);
 
   grad_.setZero();
-  Gamma_ = 2e-3 * Eigen::Matrix3d::Identity();
-  theta_hat_ << 4500.0, 90.0, 8.0;  // theta 0
-  theta_lb_ << 0.0, 0.0, 0.100;     // TODO(@me): to be a ros2 param
-  theta_ub_ << 1e4, 1e3, 5e2;       // TODO(@me): to be a ros2 param
+  Gamma_ = 2e-3 * Eigen::Matrix4d::Identity();
+  theta_hat_ << 4500.0, 90.0, 8.0, 0.0;  // theta 0
+  theta_lb_ << 0.0, 0.0, 1.0, -500.0;    // TODO(@me): to be a ros2 param
+  theta_ub_ << 1e4, 1e3, 5e2, 500.0;     // TODO(@me): to be a ros2 param
 
-  lowest_lambda_ = 0.0;
+  lambda_ffactor_ = 0.0;
   num_stored_ = 0;
-  subst_idx_ = 0;
+  subst_idx_ = -1;
 
   est_omega_ = 10.0;
   est_factor_ = 1.0;
@@ -109,10 +110,9 @@ int ImpedanceEstimator::update()
     min_lambda_ = solver_H_.eigenvalues()(0);
 
     // Maximize lowest eigen value
-    // TODO(@me): decay lambda (induce a forgetting factor)
-    if (min_lambda_ > lowest_lambda_ + 1e-6)
+    if (min_lambda_ > lambda_ffactor_ + 1e-6)
     {
-      lowest_lambda_ = min_lambda_;
+      lambda_ffactor_ = min_lambda_;
       subst_idx_ = i;
     }
   }
@@ -125,6 +125,8 @@ int ImpedanceEstimator::update()
     zspace_stack_.row(subst_idx_) = zspace_new_point_.transpose();
     fint_stack_(subst_idx_) = fint_new_;
   }
+
+  lambda_ffactor_ = (1.0 - 1e-4) * lambda_ffactor_;
 
   // Concurrent Learning udapte
   // Classical gradient
@@ -167,31 +169,31 @@ int ImpedanceEstimator::update()
 void ImpedanceEstimator::fill_nullspace_point()
 {
   zspace_new_point_.setZero();
+  zspace_new_point_(3) = 1.0;
   fint_new_ = 0;
 }
 
 void ImpedanceEstimator::fill_free_motion_point()
 {
-  zspace_new_point_ << dev_filt_, twist_filt_, e_state_(0);
+  zspace_new_point_ << dev_filt_, twist_filt_, e_state_(0), 1.0;
   fint_new_ = 0;
 }
 
 void ImpedanceEstimator::fill_dynamic_point()
 {
-  // TODO(@me): create dev and twist class members
-  zspace_new_point_ << dev_filt_, twist_filt_, e_state_(0);
+  zspace_new_point_ << dev_filt_, twist_filt_, e_state_(0), 1.0;
   fint_new_ = fint_state_(0);
 }
 
 void ImpedanceEstimator::fill_static_point()
 {
-  zspace_new_point_ << dev_filt_, 0.0, 0.0;
+  zspace_new_point_ << dev_filt_, 0.0, 0.0, 1.0;
   fint_new_ = fint_state_(0);
 }
 
 void ImpedanceEstimator::fill_equilibrium_point()
 {
-  zspace_new_point_ << 0.0, 0.0, e_state_(0);
+  zspace_new_point_ << 0.0, 0.0, e_state_(0), 1.0;
   fint_new_ = fint_state_(0);
 }
 

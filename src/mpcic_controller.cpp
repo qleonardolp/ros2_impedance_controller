@@ -79,7 +79,7 @@ void MPCIController::custom_configuration()
 
   cputime_ = delta_t_ * 0.5;  // timestep 50% margin
 
-  estimator_ = std::make_shared<ImpedanceEstimator>(9, 2, delta_t_);
+  estimator_ = std::make_shared<ImpedanceEstimator>(20, 2, delta_t_);
 
   predictor_ =
     std::make_shared<TaskspacePredictor>(delta_t_, horizon_, end_effector_link_name_, robot_model_);
@@ -311,7 +311,7 @@ void MPCIController::publish_status()
   status_msg_.data[6] = estimator_->get_solution()(0);
   status_msg_.data[7] = estimator_->get_solution()(1);
   status_msg_.data[8] = estimator_->get_solution()(2);
-  status_msg_.data[9] = estimator_->get_factor();
+  status_msg_.data[9] = estimator_->get_solution()(3);
   status_msg_.data[10] = estimator_->get_error();
 
   status_msg_.data[16] = cputime_qp_;                 // CPU time spent to solve

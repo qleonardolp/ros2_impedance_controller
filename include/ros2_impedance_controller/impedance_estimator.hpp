@@ -27,7 +27,7 @@ const double kTwistDevThreshold = 0.030;
 const double kAccelDevThreshold = 0.300;
 const double kIntEffortThreshold = 2.00;
 
-const uint8_t kParamsDim = 3;  // [k d m]
+const uint8_t kParamsDim = 4;  // [k d m b]
 
 /**
  * @brief Finite State Machine enumeration.
@@ -94,7 +94,7 @@ public:
   /**
    * @brief Return solution
    */
-  Eigen::Vector3d get_solution() { return theta_hat_; }
+  Eigen::Vector4d get_solution() { return theta_hat_; }
 
   uint_fast8_t get_fsm_state() { return static_cast<uint_fast8_t>(fsm_current_state_); }
 
@@ -102,7 +102,7 @@ public:
 
   double get_factor() { return est_factor_; }
 
-  double get_error() { return est_error_; }
+  double get_error() { return lambda_ffactor_; }
 
 private:
   bool debug_{true};
@@ -153,8 +153,9 @@ private:
   int subst_idx_;  // Substitution index
 
   double est_error_;
-  double min_lambda_;     // temporary min lambda
-  double lowest_lambda_;  // `H` lowest eigen value
+  double min_lambda_;      // temporary min lambda
+  double lowest_lambda_;   // `H` lowest eigen value
+  double lambda_ffactor_;  // lowest eigen value with forgetting factor
   double twist_filt_;
   double dev_filt_;
   double fint_new_;  // f_{int} new sample (filtered)
@@ -162,20 +163,20 @@ private:
   double est_omega_;   // estimated natural frequency
   double est_factor_;  // estimated damping factor
 
-  Eigen::Vector3d zspace_new_point_;                         // zspace (e, de, dde) new point
-  Eigen::Matrix3d zTz_new_;                                  // z.T * z (new)
-  Eigen::Matrix3d H_;                                        // information matrix
-  Eigen::Matrix3d H_temp_;                                   // Temporary information matrix
+  Eigen::Vector4d zspace_new_point_;                         // zspace (e, de, dde) new point
+  Eigen::Matrix4d zTz_new_;                                  // z.T * z (new)
+  Eigen::Matrix4d H_;                                        // information matrix
+  Eigen::Matrix4d H_temp_;                                   // Temporary information matrix
   Eigen::MatrixXd zspace_stack_;                             // zspace point time stack (Z)
   Eigen::VectorXd fint_stack_;                               // f_{int} time stack (F)
-  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver_H_;  // H EigenSolver
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix4d> solver_H_;  // H EigenSolver
 
-  Eigen::Vector3d grad_;       // Gradient (descent) vector
-  Eigen::Matrix3d Gamma_;      // Learning rate matrix
-  Eigen::Vector3d theta_hat_;  // Estimated params [k, d, m]
-  Eigen::Vector3d dt_theta_;   // Estimate derivative
-  Eigen::Vector3d theta_ub_;   // Estimate upper bounds
-  Eigen::Vector3d theta_lb_;   // Estimate lower bounds
+  Eigen::Vector4d grad_;       // Gradient (descent) vector
+  Eigen::Matrix4d Gamma_;      // Learning rate matrix
+  Eigen::Vector4d theta_hat_;  // Estimated params [k, d, m, b]
+  Eigen::Vector4d dt_theta_;   // Estimate derivative
+  Eigen::Vector4d theta_ub_;   // Estimate upper bounds
+  Eigen::Vector4d theta_lb_;   // Estimate lower bounds
 };
 
 }  // namespace ros2_impedance_controller
