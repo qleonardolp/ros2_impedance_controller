@@ -23,8 +23,9 @@ namespace ros2_impedance_controller
 const uint8_t kCartesianDim = 6;
 
 using DiagonalMatrix6d = Eigen::DiagonalMatrix<double, kCartesianDim>;
-using Vector6d = Eigen::Matrix<double, kCartesianDim, 1>;
 using Matrix6d = Eigen::Matrix<double, kCartesianDim, kCartesianDim>;
+using Vector12d = Eigen::Matrix<double, 2 * kCartesianDim, 1>;
+using Vector6d = Eigen::Matrix<double, kCartesianDim, 1>;
 
 const double kCmdAlpha{0.7585469929947761};  // LPF alpha for Nyquist frequency
 const double kLPFAlpha{0.3858695450950376};  // LPF alpha for 1/10 sampling frequency

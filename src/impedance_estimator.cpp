@@ -32,6 +32,15 @@ ImpedanceEstimator::ImpedanceEstimator(uint window_size, uint axis, double delta
   e_state_.setZero();
   fint_state_.setZero();
 
+  // Simulation
+  integrator_counter_ = window_;
+  double mass = 4.5;  // Kg
+
+  A_sim_ << 0, 1, -4500.0 / mass, -90.0 / mass;
+  B_sim_ << 0, 0, 4500.0 / mass, 1.0 / mass;
+  x_sim_.setZero();
+  u_sim_.setZero();
+
   // Concurrent Learning
   H_.setZero();
   zspace_stack_ = Eigen::MatrixXd::Zero(window_, kParamsDim);
@@ -126,7 +135,7 @@ int ImpedanceEstimator::update()
     fint_stack_(subst_idx_) = fint_new_;
   }
 
-  lambda_ffactor_ = (1.0 - 1e-4) * lambda_ffactor_;
+  lambda_ffactor_ = (1.0 - 5e-4) * lambda_ffactor_;
 
   // Concurrent Learning udapte
   // Classical gradient
@@ -164,6 +173,28 @@ int ImpedanceEstimator::update()
   est_factor_ = 2 * 0.78 * std::sqrt(theta_hat_(0) * theta_hat_(2));
 
   return 0;
+}
+
+int ImpedanceEstimator::update_simulation(
+  const Vector12d state, const Vector12d reference, const Vector6d wrench)
+{
+  // Check data integrity
+  if (state.hasNaN() || reference.hasNaN() || wrench.hasNaN()) return -1;
+
+  if (integrator_counter_ % window_ == 0)  // reset state & input
+  {
+    x_sim_ << state(axis_), state(kCartesianDim + axis_);
+    u_sim_ << reference(axis_), wrench(axis_);
+    integrator_counter_ = 1;
+  }
+  else
+  {
+    // Forward Euler integration:
+    x_sim_ += delta_t_ * (A_sim_ * x_sim_ + B_sim_ * u_sim_);
+    u_sim_ << reference(axis_), wrench(axis_);  // u_{k-1} <- u_k
+    integrator_counter_++;
+  }
+  return integrator_counter_;
 }
 
 void ImpedanceEstimator::fill_nullspace_point()

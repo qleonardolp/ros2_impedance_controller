@@ -91,6 +91,8 @@ public:
 
   int update();
 
+  int update_simulation(const Vector12d state, const Vector12d reference, const Vector6d wrench);
+
   /**
    * @brief Return solution
    */
@@ -98,11 +100,13 @@ public:
 
   uint_fast8_t get_fsm_state() { return static_cast<uint_fast8_t>(fsm_current_state_); }
 
+  double get_state_sim() { return x_sim_(0); }
+
   double get_omega() { return est_omega_; }
 
   double get_factor() { return est_factor_; }
 
-  double get_error() { return lambda_ffactor_; }
+  double get_error() { return est_error_; }
 
 private:
   bool debug_{true};
@@ -144,6 +148,15 @@ private:
 
   Eigen::Vector2d de_state_;     // State derivative
   Eigen::Vector2d dfint_state_;  // State derivative
+
+  // State space simulation
+  // We simulate the ideal impedance, with the designed k, d, and 'm' guess
+  Eigen::Matrix2d A_sim_;
+  Eigen::Matrix2d B_sim_;
+  Eigen::Vector2d x_sim_;
+  Eigen::Vector2d u_sim_;
+
+  uint integrator_counter_;
 
   /**
    * Concurrent Learning for Convergence in Adaptive Control

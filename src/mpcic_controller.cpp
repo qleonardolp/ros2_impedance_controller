@@ -79,7 +79,8 @@ void MPCIController::custom_configuration()
 
   cputime_ = delta_t_ * 0.5;  // timestep 50% margin
 
-  estimator_ = std::make_shared<ImpedanceEstimator>(20, 2, delta_t_);
+  regressor_ = std::make_shared<ZSpaceRegression>(12);
+  estimator_ = std::make_shared<ImpedanceEstimator>(12, 2, delta_t_);
 
   predictor_ =
     std::make_shared<TaskspacePredictor>(delta_t_, horizon_, end_effector_link_name_, robot_model_);
@@ -157,10 +158,14 @@ controller_interface::CallbackReturn MPCIController::update_effort_commands()
     desired_stiffness_ * pose_deviation_ + desired_damping_ * twist_deviation_;
 
   net_effort_.noalias() = estimated_wrench_ - impedance_wrench_;
-  // estimator_status_ = estimator_->update(accel_, twist_deviation_, net_effort_);
+
+  estimator_status_ = estimator_->update_simulation(
+    task_states_, task_desired_.segment(0, kStateSpaceDim), estimated_wrench_);
 
   estimator_->update_state(pose_deviation_, twist_deviation_, accel_, estimated_wrench_);
-  estimator_status_ = estimator_->update();
+  estimator_->update();
+
+  regressor_->update(pose_deviation_, twist_deviation_, accel_, estimated_wrench_, 2);
 
   // update Cost function and QP matrices
   update_references();
@@ -312,7 +317,10 @@ void MPCIController::publish_status()
   status_msg_.data[7] = estimator_->get_solution()(1);
   status_msg_.data[8] = estimator_->get_solution()(2);
   status_msg_.data[9] = estimator_->get_solution()(3);
-  status_msg_.data[10] = estimator_->get_error();
+  status_msg_.data[10] = regressor_->get_solution()(0);
+  status_msg_.data[11] = regressor_->get_solution()(1);
+  status_msg_.data[12] = regressor_->get_solution()(2);
+  status_msg_.data[13] = regressor_->get_solution()(3);
 
   status_msg_.data[16] = cputime_qp_;                 // CPU time spent to solve
   status_msg_.data[17] = static_cast<int>(sqp_ret_);  // check QP status

@@ -369,7 +369,7 @@ void ImpedanceControllerBase::estimate_interaction_wrench()
 
   // Alt: .fullPivHouseholderQr().solve(-js_residue_);
   estimated_wrench_.noalias() =
-    jacobian_.transpose().completeOrthogonalDecomposition().solve(-js_residue_);
+    -jacobian_.transpose().completeOrthogonalDecomposition().solve(-js_residue_);
 }
 
 void ImpedanceControllerBase::update_deviation_and_reference()

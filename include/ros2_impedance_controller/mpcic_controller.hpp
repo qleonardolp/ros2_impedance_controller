@@ -89,6 +89,7 @@ protected:
   std::shared_ptr<::mpcic_controller::ParamListener> param_listener_;
   ::mpcic_controller::Params params_;
 
+  std::shared_ptr<ZSpaceRegression> regressor_;
   std::shared_ptr<ImpedanceEstimator> estimator_;
   Vector6d net_effort_;  // f_{int} - pure impedance terms
   int estimator_status_;
