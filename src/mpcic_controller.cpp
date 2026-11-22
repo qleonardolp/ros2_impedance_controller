@@ -79,7 +79,7 @@ void MPCIController::custom_configuration()
 
   cputime_ = delta_t_ * 0.5;  // timestep 50% margin
 
-  regressor_ = std::make_shared<ZSpaceRegression>(12);
+  regressor_ = std::make_shared<StateSpaceId>(10, 2, delta_t_);
   estimator_ = std::make_shared<ImpedanceEstimator>(12, 2, delta_t_);
 
   predictor_ =
@@ -165,7 +165,7 @@ controller_interface::CallbackReturn MPCIController::update_effort_commands()
   estimator_->update_state(pose_deviation_, twist_deviation_, accel_, estimated_wrench_);
   estimator_->update();
 
-  regressor_->update(pose_deviation_, twist_deviation_, accel_, estimated_wrench_, 2);
+  regressor_->update(task_states_, task_desired_.segment(0, kStateSpaceDim), estimated_wrench_);
 
   // update Cost function and QP matrices
   update_references();
