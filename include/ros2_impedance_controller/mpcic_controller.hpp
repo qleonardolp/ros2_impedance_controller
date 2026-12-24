@@ -18,7 +18,6 @@
 #include <memory>
 #include <qpOASES.hpp>
 
-#include "impedance_estimator.hpp"
 #include "ros2_impedance_controller/impedance_controller_base.hpp"
 #include "ros2_impedance_controller/impedance_estimator.hpp"
 #include "ros2_impedance_controller/taskspace_predictor.hpp"
@@ -89,10 +88,7 @@ protected:
   std::shared_ptr<::mpcic_controller::ParamListener> param_listener_;
   ::mpcic_controller::Params params_;
 
-  std::shared_ptr<StateSpaceId> regressor_;
-  std::shared_ptr<ImpedanceEstimator> estimator_;
   Vector6d net_effort_;  // f_{int} - pure impedance terms
-  int estimator_status_;
 
   std::shared_ptr<TaskspacePredictor> predictor_;
   bool debug_{true};

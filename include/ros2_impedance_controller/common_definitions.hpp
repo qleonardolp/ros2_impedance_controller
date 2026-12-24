@@ -177,33 +177,17 @@ private:
 };
 
 /**
- * \brief Extended impedance space linear regression.
+ * @brief Recursive Least Squares identification
  *
- * Run a rolling window regression upon e, de, dde, and f_int time series.
- * The output is the estimated mass, damping, sitffness and residue [m, d, k, r].
+ * Estimate X(s)/X_d(s) transfer function.
  */
-class ZSpaceRegression
+class RLSIdentification
 {
 public:
   /**
    * @brief Constructor
-   *
-   * @param window_size Time window size. Must be at least 4.
    */
-  explicit ZSpaceRegression(size_t window_size) : zspace_window_(window_size)
-  {
-    if (window_size < 4)
-    {
-      window_size = 4;
-      zspace_window_ = window_size;
-    }
-    zspace_points_ = std::make_shared<SlidingWindow>(window_size, 4);
-    solution_last_.setOnes();
-    A_.resize(window_size, 4);
-    A_.setOnes();
-    zspace_is_steady_ = false;
-    zspace_counter_ = 0;
-  }
+  RLSIdentification() { rls_cov_ = 10 * Eigen::Matrix2d::Identity(); }
 
   /**
    * @brief Regression update method
@@ -211,179 +195,53 @@ public:
    * Should be called in the main loop. It handle the time window downsample internally.
    */
   int update(
-    const Vector6d deviation, const Vector6d twist, const Vector6d accel, const Vector6d wrench,
-    const size_t axis)
+    const Vector6d deviation, const Vector6d twist, const Vector6d accel,
+    const Vector6d /* wrench */, const size_t axis)
   {
     // Check data integrity
-    if (deviation.hasNaN() || twist.hasNaN() || accel.hasNaN() || wrench.hasNaN()) return 1;
+    if (deviation.hasNaN() || twist.hasNaN() || accel.hasNaN()) return 1;
 
-    zspace_new_ << deviation(axis), twist(axis), accel(axis), wrench(axis);
-    // Check steady state
-    zspace_is_steady_ = zspace_new_.head<2>().norm() < 1e-3;  // accel is noisy so we neglect it
-    if (zspace_is_steady_)
-    {
-      zspace_counter_ = 0;
-      return 2;
-    }
-
-    zspace_points_->push(zspace_new_);
-    zspace_counter_++;
-    if (zspace_counter_ % zspace_window_ == 0)
-    {
-      A_.leftCols<3>() = zspace_points_->get_buffer().leftCols<3>();
-      solution_.noalias() =
-        A_.fullPivHouseholderQr().solve(zspace_points_->get_buffer().rightCols<1>());
-      // Neglect negative params (k,d,m):
-      if (solution_(0) > 0 && solution_(1) > 0 && solution_(2) > 0)
-      {
-        solution_last_ = kLPFAlpha * solution_ + (1.0 - kLPFAlpha) * solution_last_;
-      }
-      zspace_counter_ = 0;
-      return 0;
-    }
-    return 3;
-  }
-
-  void reset()
-  {
-    solution_last_.setOnes();
-    zspace_is_steady_ = false;
-    zspace_counter_ = 0;
-  }
-
-  /**
-   * @brief Return the regression solution in the extended impedance space
-   */
-  Eigen::Vector4d get_solution() { return solution_last_; }
-
-private:
-  size_t zspace_window_;
-  size_t zspace_counter_;
-  std::shared_ptr<SlidingWindow> zspace_points_;
-  Eigen::MatrixXd A_;  // A columns are e, de, dde, and '1'. (A.x = b)
-  Eigen::Vector4d zspace_new_;
-  Eigen::Vector4d solution_last_;
-  Eigen::Vector4d solution_;
-  bool zspace_is_steady_;
-};
-
-/**
- * \brief State Space system identification with `x_ref` and `f_int` as input.
- */
-class StateSpaceId
-{
-public:
-  /**
-   * @brief Constructor
-   *
-   * @param window_size Time window size. Must be at least 4.
-   * @param axis Cartesian axis index (0... 5)
-   * @param dt Time period
-   */
-  StateSpaceId(size_t window_size, uint axis, double dt)
-  : window_(window_size), axis_(axis), delta_t_(dt)
-  {
-    if (window_size < 4)
-    {
-      window_size = 4;
-      window_ = window_size;
-    }
-    history_stack_ = std::make_shared<SlidingWindow>(window_size + 1, 5);
-    solution_last_.setZero();
-    U_.resize(window_size, 5);
-    X_.resize(window_size, 2);
-    U_.setZero();
-    AB_.setZero();
-    // Set AB column zero:
-    AB_(0, 0) = 1.0;
-    AB_(1, 0) = delta_t_;
-    is_steady_ = false;
-    sample_counter_ = 0;
-  }
-
-  /**
-   * @brief Regression update method
-   *
-   * Should be called in the main loop. It handle the time window downsample internally.
-   */
-  int update(const Vector12d state, const Vector12d reference, const Vector6d wrench)
-  {
-    // Check data integrity
-    if (state.hasNaN() || reference.hasNaN() || wrench.hasNaN()) return 1;
-
-    state_input_new_ << state(axis_), state(kCartesianDim + axis_), reference(axis_), wrench(axis_),
-      1.0;
+    // Update phi (Running for 'z' axis only)
+    rls_phi_(0) = -twist(axis);      // dx (*d/m)
+    rls_phi_(1) = -deviation(axis);  // x_d - x (*k/m)
+    rls_y_ = accel(axis);
 
     // Check steady state
-    if (abs(state_input_new_(1)) < 2e-3)  // using only the state velocity
-    {
-      is_steady_ = true;
-      sample_counter_ = 0;
-      return 2;
-    }
+    rls_is_steady_ = rls_phi_.norm() < 1e-3;  // loosely speaking: 1 mm for zero velocity
+    if (rls_is_steady_) return 2;
 
-    history_stack_->push(state_input_new_);
-    sample_counter_++;
-
-    if (sample_counter_ % (window_ + 1) == 0)
-    {
-      X_ = history_stack_->get_buffer().bottomLeftCorner(window_, 2);
-      U_ = history_stack_->get_buffer().topRows(window_);
-      // Embed delta_t_ in U_:
-      U_.col(0) = delta_t_ * U_.col(0);
-      U_.col(2) = delta_t_ * U_.col(2);
-      U_.col(3) = delta_t_ * U_.col(3);
-      U_.col(4) = delta_t_ * U_.col(4);
-      // Linear combination of x and x_ref:
-      U_.col(2) = U_.col(2) - U_.col(0);
-      // Least squares solution:
-      theta_.noalias() = U_.rightCols(4).colPivHouseholderQr().solve(X_.col(1));
-
-      AB_.col(1) << -theta_(1), theta_(0), theta_(1), theta_(2), theta_(3);
-      AB_.col(1) = AB_.col(1) * delta_t_;
-      AB_(1, 1) = theta_(0);  // hadn't been multiplied by dt
-
-      if (abs(AB_(3, 1)) > 1e-5)
-      {
-        k_est_ = AB_(2, 1) / AB_(3, 1);
-        m_est_ = delta_t_ / AB_(3, 1);
-        d_est_ = (1.0 - AB_(1, 1)) / delta_t_ * m_est_;
-        r_est_ = AB_(4, 1) / delta_t_ * m_est_;
-      }
-      solution_last_ << k_est_, d_est_, m_est_, r_est_;
-      sample_counter_ = 0;
-    }
+    // Update gain
+    rls_gain_den_ = rls_lambda_ + rls_phi_.transpose() * rls_cov_ * rls_phi_;
+    rls_gain_.noalias() = rls_cov_ * rls_phi_ * (1.0 / rls_gain_den_);
+    // Update covariance
+    rls_cov_ =
+      (Eigen::Matrix2d::Identity() - rls_gain_ * rls_phi_.transpose()) * rls_cov_ / rls_lambda_;
+    // Update params: tht_n = tht_{n-1} + K(n)*e(n)
+    rls_error_ = rls_y_ - rls_phi_.transpose() * rls_theta_;
+    rls_theta_ = rls_theta_ + rls_gain_ * rls_error_;
+    rls_error2_ = rls_error_ * rls_error_;
     return 0;
   }
 
-  void reset()
-  {
-    solution_last_.setZero();
-    is_steady_ = false;
-    sample_counter_ = 0;
-  }
+  void reset() { rls_cov_ = 10 * Eigen::Matrix2d::Identity(); }
 
   /**
    * @brief Return the regression solution
    */
-  Eigen::Vector4d get_solution() { return solution_last_; }
+  Eigen::Vector2d get_solution() { return rls_theta_; }
 
 private:
-  size_t window_;  // note: points must be sequential in the time window
-  uint axis_;
-  double delta_t_;
-  size_t sample_counter_;
-  double k_est_, d_est_, m_est_, r_est_;
-  std::shared_ptr<SlidingWindow> history_stack_;  // [x dx x_d f_int 1]
-  Eigen::Vector<double, 5> state_input_new_;      // [x dx x_d f_int 1]
-  Eigen::Matrix<double, 5, 2> AB_;                // A and B stacked [A^T; B^T]
-  Eigen::Vector<double, 5> AB_col1_;
-  Eigen::Vector<double, 4> theta_;
-  Eigen::MatrixXd X_;
-  Eigen::MatrixXd U_;
-  Eigen::Vector4d solution_last_;
-  Eigen::Vector4d solution_;
-  bool is_steady_;
+  /* RLS identification */
+  Eigen::Vector2d rls_theta_;
+  Eigen::Vector2d rls_phi_;
+  Eigen::Matrix2d rls_cov_;
+  Eigen::Vector2d rls_gain_;
+  double rls_error_;
+  double rls_y_;
+  double rls_lambda_{0.998};
+  double rls_gain_den_;
+  double rls_error2_;
+  bool rls_is_steady_{false};
 };
 
 }  // namespace ros2_impedance_controller

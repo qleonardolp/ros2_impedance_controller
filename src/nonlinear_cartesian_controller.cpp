@@ -77,29 +77,17 @@ void NonlinearCartesianController::custom_configuration()
   tau_desired_.resize(get_dof());
   jacobian_pinv_ = Eigen::MatrixXd::Zero(get_dof(), kCartesianDim);
   jsim_jpinv_dj_ = Eigen::MatrixXd::Zero(get_dof(), get_dof());
-
-  zspace_id_ = std::make_shared<ZSpaceIdentification>(params_.zspace_window);
 }
 
 void NonlinearCartesianController::custom_activation()
 {
   // Dynamic size members (joint space dim)
   tau_desired_.setZero();
-
-  zspace_id_->reset();
 }
 
 controller_interface::CallbackReturn NonlinearCartesianController::update_effort_commands()
 {
   update_start_ = steady_clock_->now();
-
-  accel_deviation_.noalias() = accel_;
-
-  zspace_id_->update(pose_deviation_, twist_deviation_, accel_deviation_, 2);  // z-axis
-
-  estimated_(0) = desired_stiffness_.diagonal()(2);
-  estimated_(1) = zspace_id_->get_normal()(1) / zspace_id_->get_normal()(0) * estimated_(0);
-  estimated_(2) = zspace_id_->get_normal()(2) / zspace_id_->get_normal()(0) * estimated_(0);
 
   update_stiffness();
   // update_damping();
@@ -118,6 +106,7 @@ controller_interface::CallbackReturn NonlinearCartesianController::update_effort
   compute_osim();
   desired_inertia_ = actual_inertia_;  // to compute Hamiltonian function
   compute_hamiltonian();
+  accel_deviation_.noalias() = accel_;
   update_end_ = steady_clock_->now();
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -133,7 +122,7 @@ void NonlinearCartesianController::publish_status()
   // Impedance Hamiltonian
   status_msg_.data[3] = hamiltonian_filtered_;
   // Impedance Hamiltonian derivative
-  status_msg_.data[4] = actual_inertia_(2, 2);
+  status_msg_.data[4] = hamiltonian_derivative_;
   // Impedance I/O power
   status_msg_.data[5] = -twist_deviation_.transpose() * impedance_wrench_;
 
@@ -141,9 +130,9 @@ void NonlinearCartesianController::publish_status()
   status_msg_.data[6] = pose_deviation_(0);
   status_msg_.data[7] = pose_deviation_(1);
   status_msg_.data[8] = pose_deviation_(2);
-  status_msg_.data[9] = desired_stiffness_.diagonal()(0);
-  status_msg_.data[10] = desired_stiffness_.diagonal()(1);
-  status_msg_.data[11] = desired_stiffness_.diagonal()(2);
+  status_msg_.data[9] = pose_deviation_(3);
+  status_msg_.data[10] = pose_deviation_(4);
+  status_msg_.data[11] = pose_deviation_(5);
 
   status_msg_.data[12] = twist_deviation_(0);
   status_msg_.data[13] = twist_deviation_(1);
@@ -155,10 +144,9 @@ void NonlinearCartesianController::publish_status()
   status_msg_.data[18] = accel_deviation_(0);
   status_msg_.data[19] = accel_deviation_(1);
   status_msg_.data[20] = accel_deviation_(2);
-  status_msg_.data[21] = -estimated_.dot(zspace_id_->get_centroid());
-  status_msg_.data[22] = -impedance_wrench_(2);
-  status_msg_.data[23] =
-    zspace_id_->get_normal()(2) / zspace_id_->get_normal()(0) * desired_stiffness_.diagonal()(2);
+  status_msg_.data[21] = accel_deviation_(3);
+  status_msg_.data[22] = accel_deviation_(4);
+  status_msg_.data[23] = accel_deviation_(5);
 
   status_msg_.data[24] = (update_end_ - update_start_).seconds();
   status_rt_publisher_->try_publish(status_msg_);

@@ -53,13 +53,6 @@ protected:
    */
   void publish_status() override;
 
-  /**
-   * @brief Recursive Least Squares identification
-   *
-   * Estimate X(s)/X_d(s) transfer function.
-   */
-  int rls_identification();
-
   std::shared_ptr<::cartesian_controller::ParamListener> param_listener_;
   ::cartesian_controller::Params params_;
 
@@ -74,33 +67,6 @@ protected:
 
   // Command terms
   VectorXd tau_desired_;
-
-  Vector6d wrench_minus_Ke_;
-  std::shared_ptr<ZSpaceRegression> zspace_regressor_;
-  std::shared_ptr<ZSpaceIdentification> zspace_id_;
-  int zspace_ret_;
-
-  /* RLS identification */
-  // Estimated parameters
-  Eigen::Vector2d rls_theta_;
-  // Regression vectors
-  Eigen::Vector2d rls_phi_;
-  // Covariance matrix (P)
-  Eigen::Matrix2d rls_cov_;
-  // Gain (L)
-  Eigen::Vector2d rls_gain_;
-  // A priori estimation error
-  double rls_error_;
-  // Regression reference
-  double rls_y_;
-  // Forgetting factor
-  double rls_lambda_{0.998};
-  // Gain denominator
-  double rls_gain_den_;
-  // Error squared
-  double rls_error2_;
-  // Checks whether its in steady state
-  bool rls_is_steady_{false};
 };
 
 }  // namespace ros2_impedance_controller

@@ -73,9 +73,6 @@ void BasicCartesianController::custom_configuration()
 
   // Initialize dynamic Eigen members
   tau_desired_.resize(get_dof());
-
-  zspace_id_ = std::make_shared<ZSpaceIdentification>(params_.zspace_window);
-  zspace_regressor_ = std::make_shared<ZSpaceRegression>(params_.zspace_window);
 }
 
 void BasicCartesianController::custom_activation()
@@ -83,28 +80,12 @@ void BasicCartesianController::custom_activation()
   // Dynamic size members (joint space dim)
   tau_desired_.setZero();
 
-  // Fixed size members
-
-  // RLS initialization
-  rls_theta_(0) = desired_damping_.diagonal()(2);    // d/m
-  rls_theta_(1) = desired_stiffness_.diagonal()(2);  // k/m
-  rls_cov_ = 10 * Eigen::Matrix2d::Identity();
-
-  zspace_id_->reset();
-  zspace_regressor_->reset();
+  // Fixed size members ...
 }
 
 controller_interface::CallbackReturn BasicCartesianController::update_effort_commands()
 {
   update_start_ = steady_clock_->now();
-
-  // rls_identification();
-  // zspace_ret_ = zspace_id_->update(pose_deviation_, twist_deviation_, accel_, 2);  // x-axis
-
-  zspace_regressor_->update(
-    pose_deviation_, twist_deviation_, accel_, estimated_wrench_, 2);  // z-axis
-
-  wrench_minus_Ke_ = estimated_wrench_ - desired_stiffness_ * pose_deviation_;
 
   impedance_wrench_.noalias() =
     desired_stiffness_ * pose_deviation_ + desired_damping_ * twist_deviation_;
@@ -121,7 +102,7 @@ controller_interface::CallbackReturn BasicCartesianController::update_effort_com
   compute_osim();
   desired_inertia_ = actual_inertia_;  // to compute Hamiltonian function
   compute_hamiltonian();
-
+  accel_deviation_.noalias() = accel_;
   update_end_ = steady_clock_->now();
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -137,7 +118,7 @@ void BasicCartesianController::publish_status()
   // Impedance Hamiltonian
   status_msg_.data[3] = hamiltonian_filtered_;
   // Impedance Hamiltonian derivative
-  status_msg_.data[4] = actual_inertia_(2, 2);
+  status_msg_.data[4] = hamiltonian_derivative_;
   // Impedance I/O power
   status_msg_.data[5] = -twist_deviation_.transpose() * impedance_wrench_;
 
@@ -156,39 +137,15 @@ void BasicCartesianController::publish_status()
   status_msg_.data[16] = twist_deviation_(4);
   status_msg_.data[17] = twist_deviation_(5);
 
-  status_msg_.data[18] = zspace_regressor_->get_solution()(0);  // promissor!
-  status_msg_.data[19] = zspace_regressor_->get_solution()(1);  // promissor
-  status_msg_.data[20] = zspace_regressor_->get_solution()(2);  // promissor
+  status_msg_.data[18] = accel_deviation_(0);
+  status_msg_.data[19] = accel_deviation_(1);
+  status_msg_.data[20] = accel_deviation_(2);
+  status_msg_.data[21] = accel_deviation_(3);
+  status_msg_.data[22] = accel_deviation_(4);
+  status_msg_.data[23] = accel_deviation_(5);
 
   status_msg_.data[24] = (update_end_ - update_start_).seconds();
   status_rt_publisher_->try_publish(status_msg_);
-}
-
-int BasicCartesianController::rls_identification()
-{
-  // Check data integrity
-  if (pose_deviation_.hasNaN() || twist_.hasNaN() || accel_.hasNaN()) return 1;
-
-  // Update phi (Running for 'z' axis only)
-  rls_phi_(0) = -twist_(2);           // dx (*d/m)
-  rls_phi_(1) = -pose_deviation_(2);  // x_d - x (*k/m)
-  rls_y_ = accel_(2);
-
-  // Check steady state
-  rls_is_steady_ = rls_phi_.norm() < 1e-3;  // loosely speaking: 1 mm for zero velocity
-  if (rls_is_steady_) return 2;
-
-  // Update gain
-  rls_gain_den_ = rls_lambda_ + rls_phi_.transpose() * rls_cov_ * rls_phi_;
-  rls_gain_.noalias() = rls_cov_ * rls_phi_ * (1.0 / rls_gain_den_);
-  // Update covariance
-  rls_cov_ =
-    (Eigen::Matrix2d::Identity() - rls_gain_ * rls_phi_.transpose()) * rls_cov_ / rls_lambda_;
-  // Update params: tht_n = tht_{n-1} + K(n)*e(n)
-  rls_error_ = rls_y_ - rls_phi_.transpose() * rls_theta_;
-  rls_theta_ = rls_theta_ + rls_gain_ * rls_error_;
-  rls_error2_ = rls_error_ * rls_error_;
-  return 0;
 }
 
 }  // namespace ros2_impedance_controller

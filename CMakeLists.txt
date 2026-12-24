@@ -51,6 +51,7 @@ add_library(${PROJECT_NAME} SHARED
   src/basic_cartesian_controller.cpp
   src/nonlinear_cartesian_controller.cpp
   src/cartesian_controller.cpp
+  src/impedance_estimator.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
@@ -88,7 +89,6 @@ if(qpOASES_FOUND)
 
   add_library(mpcic_controller SHARED
     src/taskspace_predictor.cpp
-    src/impedance_estimator.cpp
     src/mpcic_controller.cpp
   )
 

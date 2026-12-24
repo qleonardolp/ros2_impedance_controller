@@ -73,14 +73,11 @@ controller_interface::CallbackReturn MPCIController::read_parameters()
 void MPCIController::custom_configuration()
 {
   dof_ = get_dof();
-  status_msg_.data.resize(18, 0.0);
+  status_msg_.data.resize(25, 0.0);
   // Initialize dynamic Eigen members
   tau_desired_.resize(dof_);
 
   cputime_ = delta_t_ * 0.5;  // timestep 50% margin
-
-  regressor_ = std::make_shared<StateSpaceId>(10, 2, delta_t_);
-  estimator_ = std::make_shared<ImpedanceEstimator>(12, 2, delta_t_);
 
   predictor_ =
     std::make_shared<TaskspacePredictor>(delta_t_, horizon_, end_effector_link_name_, robot_model_);
@@ -159,13 +156,8 @@ controller_interface::CallbackReturn MPCIController::update_effort_commands()
 
   net_effort_.noalias() = estimated_wrench_ - impedance_wrench_;
 
-  estimator_status_ = estimator_->update_simulation(
-    task_states_, task_desired_.segment(0, kStateSpaceDim), estimated_wrench_);
-
-  estimator_->update_state(pose_deviation_, twist_deviation_, accel_, estimated_wrench_);
-  estimator_->update();
-
-  regressor_->update(task_states_, task_desired_.segment(0, kStateSpaceDim), estimated_wrench_);
+  // estimator_->update_simulation(
+  //   task_states_, task_desired_.segment(0, kStateSpaceDim), estimated_wrench_);
 
   // update Cost function and QP matrices
   update_references();
@@ -309,21 +301,33 @@ void MPCIController::publish_status()
   // Impedance Hamiltonian
   status_msg_.data[3] = hamiltonian_filtered_;
   // Impedance Hamiltonian derivative
-  status_msg_.data[4] = actual_inertia_(2, 2);
+  status_msg_.data[4] = hamiltonian_derivative_;
   // Impedance I/O power
   status_msg_.data[5] = -twist_deviation_.transpose() * impedance_wrench_;
 
-  status_msg_.data[6] = estimator_->get_solution()(0);
-  status_msg_.data[7] = estimator_->get_solution()(1);
-  status_msg_.data[8] = estimator_->get_solution()(2);
-  status_msg_.data[9] = estimator_->get_solution()(3);
-  status_msg_.data[10] = regressor_->get_solution()(0);
-  status_msg_.data[11] = regressor_->get_solution()(1);
-  status_msg_.data[12] = regressor_->get_solution()(2);
-  status_msg_.data[13] = regressor_->get_solution()(3);
+  status_msg_.data[6] = pose_deviation_(0);
+  status_msg_.data[7] = pose_deviation_(1);
+  status_msg_.data[8] = pose_deviation_(2);
+  status_msg_.data[9] = pose_deviation_(3);
+  status_msg_.data[10] = pose_deviation_(4);
+  status_msg_.data[11] = pose_deviation_(5);
 
-  status_msg_.data[16] = cputime_qp_;                 // CPU time spent to solve
-  status_msg_.data[17] = static_cast<int>(sqp_ret_);  // check QP status
+  status_msg_.data[12] = twist_deviation_(0);
+  status_msg_.data[13] = twist_deviation_(1);
+  status_msg_.data[14] = twist_deviation_(2);
+  status_msg_.data[15] = twist_deviation_(3);
+  status_msg_.data[16] = twist_deviation_(4);
+  status_msg_.data[17] = twist_deviation_(5);
+
+  status_msg_.data[18] = net_effort_(0);
+  status_msg_.data[19] = net_effort_(1);
+  status_msg_.data[20] = net_effort_(2);
+  status_msg_.data[21] = net_effort_(3);
+  status_msg_.data[22] = net_effort_(4);
+  status_msg_.data[23] = net_effort_(5);
+
+  status_msg_.data[24] = static_cast<int>(sqp_ret_);  // check QP status
+  // status_msg_.data[24] = cputime_qp_;
 
   status_rt_publisher_->try_publish(status_msg_);
 }
