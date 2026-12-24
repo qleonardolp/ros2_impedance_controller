@@ -53,11 +53,6 @@ protected:
    */
   void publish_status() override;
 
-  /**
-   * @brief Compute Cartesian impedance Hamiltonian function
-   */
-  void compute_hamiltonian();
-
   std::shared_ptr<::cartesian_controller::ParamListener> param_listener_;
   ::cartesian_controller::Params params_;
 
@@ -66,23 +61,8 @@ protected:
 
   bool inertia_shaping_;
 
-  /* Port-Hamiltonian variables */
-  // Impedance power
-  double impedance_power_{0};
-  // Impedance Hamiltonian function value
-  double hamiltonian_{0};
-  double hamiltonian_last_{0};
-  double hamiltonian_filtered_{0};
-  double hamiltonian_derivative_{0};
-  // Expected impedance input (u)
-  Vector6d impedance_expected_input_;
-
-  // Desired impedance wrench [forces, torques].T
-  Vector6d impedance_wrench_;
   // Interaction wrench [forces, torques].T
   Vector6d sensor_wrench_;
-  // Interaction wrench estimation
-  Vector6d estimated_wrench_;
   // End effector task space twist derivative
   Vector6d accel_deviation_;
 
@@ -92,7 +72,6 @@ protected:
   VectorXd impedance_torques_;
   VectorXd tau_desired_;
 
-  Eigen::MatrixXd jacobian_dt_;
   Eigen::MatrixXd jacobian_pinv_;
   Eigen::MatrixXd jacobianT_pinv_;
   Eigen::MatrixXd jsim_jpinv_dj_;

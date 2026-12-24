@@ -73,60 +73,36 @@ void BasicCartesianController::custom_configuration()
 
   // Initialize dynamic Eigen members
   tau_desired_.resize(get_dof());
-  accel_feedforward_.resize(get_dof());
-  jacobian_pinv_ = Eigen::MatrixXd::Zero(get_dof(), kCartesianDim);
-  jacobianT_pinv_ = Eigen::MatrixXd::Zero(kCartesianDim, get_dof());
-  jsim_jpinv_ = Eigen::MatrixXd::Zero(get_dof(), kCartesianDim);
 }
 
 void BasicCartesianController::custom_activation()
 {
   // Dynamic size members (joint space dim)
-  accel_feedforward_.setZero();
   tau_desired_.setZero();
 
-  impedance_wrench_.setZero();
-  estimated_wrench_.setZero();
-
-  // PH related
-  impedance_expected_input_.setZero();
-  hamiltonian_filtered_ = 0.0;
-  hamiltonian_last_ = 0.0;
+  // Fixed size members ...
 }
 
 controller_interface::CallbackReturn BasicCartesianController::update_effort_commands()
 {
   update_start_ = steady_clock_->now();
-  jacobian_pinv_ = jacobian_.completeOrthogonalDecomposition().pseudoInverse();
-  jacobianT_pinv_ = jacobian_.transpose().colPivHouseholderQr().inverse();
-
-  if (has_effort_states_)
-  {
-    estimated_wrench_.noalias() = jacobianT_pinv_ * (robot_efforts_ - effort_commands_);
-  }
-
-  accel_deviation_.noalias() = actual_accel_ - desired_pose_accel_;
-
-  jsim_jpinv_ = robot_data_->M * jacobian_pinv_;
-  actual_inertia_ = jacobianT_pinv_ * jsim_jpinv_;
 
   impedance_wrench_.noalias() =
-    (desired_stiffness_ * pose_deviation_ + desired_damping_ * twist_deviation_) * (-1);
+    desired_stiffness_ * pose_deviation_ + desired_damping_ * twist_deviation_;
 
-  desired_inertia_ = actual_inertia_;  // to compute Hamiltonian function
-
-  accel_feedforward_ = jsim_jpinv_ * desired_pose_accel_;
-  tau_desired_.noalias() = jacobian_.transpose() * impedance_wrench_ + accel_feedforward_;
+  tau_desired_.noalias() = -jacobian_.transpose() * impedance_wrench_;
 
   if (params_.gravity_compensation)
   {
     tau_desired_ += robot_data_->g;
   }
 
-  effort_commands_ = cmd_lpf_alpha_ * tau_desired_ + (1.0 - cmd_lpf_alpha_) * effort_commands_;
+  effort_commands_ = kCmdAlpha * tau_desired_ + (1.0 - kCmdAlpha) * effort_commands_;
 
+  compute_osim();
+  desired_inertia_ = actual_inertia_;  // to compute Hamiltonian function
   compute_hamiltonian();
-
+  accel_deviation_.noalias() = accel_;
   update_end_ = steady_clock_->now();
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -138,13 +114,13 @@ void BasicCartesianController::publish_status()
   // Commands input power
   status_msg_.data[1] = robot_dq_.transpose() * effort_commands_;
   // Interaction power using estimated interaction wrench
-  status_msg_.data[2] = actual_twist_.transpose() * estimated_wrench_;
+  status_msg_.data[2] = twist_.transpose() * estimated_wrench_;
   // Impedance Hamiltonian
   status_msg_.data[3] = hamiltonian_filtered_;
   // Impedance Hamiltonian derivative
-  status_msg_.data[4] = actual_inertia_(2, 2);  // trying to visualize m_zz
+  status_msg_.data[4] = hamiltonian_derivative_;
   // Impedance I/O power
-  status_msg_.data[5] = twist_deviation_.transpose() * impedance_wrench_;
+  status_msg_.data[5] = -twist_deviation_.transpose() * impedance_wrench_;
 
   // Impedance space:
   status_msg_.data[6] = pose_deviation_(0);
@@ -169,21 +145,7 @@ void BasicCartesianController::publish_status()
   status_msg_.data[23] = accel_deviation_(5);
 
   status_msg_.data[24] = (update_end_ - update_start_).seconds();
-
   status_rt_publisher_->try_publish(status_msg_);
-}
-
-void BasicCartesianController::compute_hamiltonian()
-{
-  // When inertia shaping is disabled, desired_inertia_ is the actual_inertia_.
-  hamiltonian_ = twist_deviation_.transpose() * desired_inertia_ * twist_deviation_;
-  hamiltonian_ += pose_deviation_.transpose() * desired_stiffness_ * pose_deviation_;
-  hamiltonian_ = 0.5 * hamiltonian_;
-
-  hamiltonian_filtered_ =
-    cmd_lpf_alpha_ * hamiltonian_ + (1.0 - cmd_lpf_alpha_) * hamiltonian_filtered_;
-  hamiltonian_derivative_ = (hamiltonian_filtered_ - hamiltonian_last_) / delta_t_;
-  hamiltonian_last_ = hamiltonian_filtered_;
 }
 
 }  // namespace ros2_impedance_controller

@@ -60,6 +60,10 @@ controller_interface::CallbackReturn ImpedanceControllerBase::on_configure(
     return controller_interface::CallbackReturn::ERROR;
   }
 
+  // Retrieve ros2_control update_rate
+  delta_t_ = 1.0 / static_cast<double>(get_node()->get_parameter("update_rate").as_int());
+  RCLCPP_INFO(get_node()->get_logger(), "Controller dt = %.4f", delta_t_);
+
   auto qos_lowlatency = rclcpp::QoS(1);
   qos_lowlatency.best_effort().durability_volatile();
   qos_lowlatency.liveliness(RMW_QOS_POLICY_LIVELINESS_AUTOMATIC);
@@ -100,9 +104,15 @@ controller_interface::CallbackReturn ImpedanceControllerBase::on_configure(
   // Initialize dynamic Eigen members
   robot_q_.resize(degrees_of_freedom_);
   robot_dq_.resize(degrees_of_freedom_);
+  robot_dq_last_.resize(degrees_of_freedom_);
+  robot_dq_last2_.resize(degrees_of_freedom_);
+  robot_ddq_.resize(degrees_of_freedom_);
+  js_residue_.resize(degrees_of_freedom_);
   robot_efforts_.resize(degrees_of_freedom_);
+  robot_efforts_last_.resize(degrees_of_freedom_);
   effort_commands_.resize(degrees_of_freedom_);
-  jacobian_ = Matrix6Xd::Zero(kCartesianDim, degrees_of_freedom_);
+  jacobian_ = Matrix6Xd::Zero(kCartesianDim, get_dof());
+  jacobian_dt_ = Matrix6Xd::Zero(kCartesianDim, get_dof());
 
   custom_configuration();  // Derived class-specific configuration
 
@@ -145,7 +155,12 @@ controller_interface::CallbackReturn ImpedanceControllerBase::on_activate(
 
   // Dynamic size members (joint space dim)
   jacobian_.setZero();
+  jacobian_dt_.setZero();
   effort_commands_.setZero();
+  robot_efforts_.setZero();
+  robot_efforts_last_.setZero();
+  robot_dq_last_.setZero();
+  robot_dq_last2_.setZero();
 
   // ros2_control interfaces
   effort_command_interfaces_.resize(degrees_of_freedom_, nullptr);
@@ -156,15 +171,21 @@ controller_interface::CallbackReturn ImpedanceControllerBase::on_activate(
   // Constant size members (task space dim)
   pose_deviation_.setZero();
   twist_deviation_.setZero();
-  desired_pose_accel_.setZero();
 
+  desired_accel_.setZero();
   desired_quaternion_.setIdentity();
   desired_position_.setZero();
   desired_twist_.setZero();
-  actual_pose_.setZero();
-  actual_twist_.setZero();
-  actual_twist_last_.setZero();
-  actual_accel_.setZero();
+
+  pose_.setZero();
+  twist_.setZero();
+  accel_.setZero();
+
+  impedance_wrench_.setZero();
+  estimated_wrench_.setZero();
+
+  hamiltonian_filtered_ = 0.0;
+  hamiltonian_last_ = 0.0;
 
   for (const auto & interface : state_interfaces_)  // LoanedStateInterface from the base class
   {
@@ -226,12 +247,10 @@ controller_interface::CallbackReturn ImpedanceControllerBase::on_deactivate(
 controller_interface::return_type ImpedanceControllerBase::update(
   const rclcpp::Time & time, const rclcpp::Duration & /*period*/)
 {
-  delta_t_ = static_cast<double>((time - clock_time_last_).nanoseconds()) * 1E-9;
   // Read state interfaces and update robot
   if (!update_robot())
   {
-    RCLCPP_ERROR(
-      get_node()->get_logger(), "Failed to update robot model with state interfaces data");
+    RCLCPP_ERROR(get_node()->get_logger(), "Failed to update robot data with states");
     return controller_interface::return_type::ERROR;
   }
 
@@ -277,45 +296,84 @@ bool ImpedanceControllerBase::configure_robot_model()
 
 bool ImpedanceControllerBase::update_robot()
 {
+  // Update joint space states
   for (uint8_t k = 0; k < degrees_of_freedom_; k++)
   {
     std::optional position = position_interfaces_[k]->get_optional();
     std::optional velocity = velocity_interfaces_[k]->get_optional();
-    std::optional effort = effort_interfaces_[k]->get_optional();
-
     if (!position.has_value() || !velocity.has_value()) return false;
-
-    if (has_effort_states_ && !effort.has_value()) return false;
 
     robot_q_(k) = position.value();
     robot_dq_(k) = velocity.value();
     if (has_effort_states_)
     {
+      std::optional effort = effort_interfaces_[k]->get_optional();
+      if (!effort.has_value()) return false;
       robot_efforts_(k) = effort.value();
     }
   }
+  // Filtering
+  if (!robot_efforts_.hasNaN())
+  {
+    robot_efforts_ = kLPFAlpha * robot_efforts_ + (1.0 - kLPFAlpha) * robot_efforts_last_;
+    robot_efforts_last_ = robot_efforts_;
+  }
 
+  if (!robot_dq_.hasNaN())
+  {
+    robot_dq_ = kLPFAlpha * robot_dq_ + (1.0 - kLPFAlpha) * robot_dq_last_;
+    // Joint space accel: central differentiation
+    robot_ddq_ = (robot_dq_ - robot_dq_last2_) / (2 * delta_t_);
+    robot_dq_last2_ = robot_dq_last_;  // k-2 <- k-1
+    robot_dq_last_ = robot_dq_;        // k-1 <- k
+  }
+
+  // Update pinocchio model data
   pinocchio::computeAllTerms(robot_model_, *robot_data_.get(), robot_q_, robot_dq_);
   // fill M(q)
   robot_data_->M.triangularView<Eigen::StrictlyLower>() =
     robot_data_->M.transpose().triangularView<Eigen::StrictlyLower>();
 
+  // Update end_effector pose
+  pose_.head<3>() = robot_data_.get()->oMf[end_effector_frame_].translation();
+  pose_.tail<3>() = pinocchio::log3(robot_data_.get()->oMf[end_effector_frame_].rotation());
+
+  // Update end-effector task space velocity (twist)
+  pinocchio::computeFrameJacobian(
+    robot_model_, *robot_data_.get(), robot_q_, end_effector_frame_, pinocchio::LOCAL_WORLD_ALIGNED,
+    jacobian_);
+  twist_.noalias() = jacobian_ * robot_dq_;
+
+  // Update end-effector task space acceleration
+  pinocchio::getFrameJacobianTimeVariation(
+    robot_model_, *robot_data_.get(), end_effector_frame_, pinocchio::LOCAL_WORLD_ALIGNED,
+    jacobian_dt_);
+  accel_ = jacobian_ * robot_ddq_ + jacobian_dt_ * robot_dq_;
+
+  estimate_interaction_wrench();
   return true;
+}
+
+void ImpedanceControllerBase::estimate_interaction_wrench()
+{
+  js_residue_.noalias() = robot_data_->nle;  // + robot_data_->M * robot_ddq_;
+
+  if (has_effort_states_)
+  {
+    js_residue_ -= robot_efforts_;
+  }
+  else
+  {
+    js_residue_ -= effort_commands_;
+  }
+
+  // Alt: .fullPivHouseholderQr().solve(-js_residue_);
+  estimated_wrench_.noalias() =
+    -jacobian_.transpose().completeOrthogonalDecomposition().solve(-js_residue_);
 }
 
 void ImpedanceControllerBase::update_deviation_and_reference()
 {
-  pinocchio::computeFrameJacobian(
-    robot_model_, *robot_data_.get(), robot_q_, end_effector_frame_, pinocchio::LOCAL_WORLD_ALIGNED,
-    jacobian_);
-
-  actual_twist_.noalias() = jacobian_ * robot_dq_;
-
-  // Compute `interaction_link` task space acceleration
-  actual_accel_ = acc_lpf_alpha_ / delta_t_ * (actual_twist_ - actual_twist_last_) +
-                  (1.0 - acc_lpf_alpha_) * actual_accel_;
-  actual_twist_last_.noalias() = actual_twist_;
-
   auto ref_optional = rt_reference_.try_get();
 
   if (ref_optional.has_value())
@@ -360,21 +418,43 @@ void ImpedanceControllerBase::update_deviation_and_reference()
     desired_twist_(4) = reference_.pose_twist.angular.y;
     desired_twist_(5) = reference_.pose_twist.angular.z;
 
-    twist_deviation_.noalias() = actual_twist_ - desired_twist_;
+    twist_deviation_.noalias() = twist_ - desired_twist_;
 
-    desired_pose_accel_(0) = reference_.pose_accel.linear.x;
-    desired_pose_accel_(1) = reference_.pose_accel.linear.y;
-    desired_pose_accel_(2) = reference_.pose_accel.linear.z;
-    desired_pose_accel_(3) = reference_.pose_accel.angular.x;
-    desired_pose_accel_(4) = reference_.pose_accel.angular.y;
-    desired_pose_accel_(5) = reference_.pose_accel.angular.z;
+    desired_accel_(0) = reference_.pose_accel.linear.x;
+    desired_accel_(1) = reference_.pose_accel.linear.y;
+    desired_accel_(2) = reference_.pose_accel.linear.z;
+    desired_accel_(3) = reference_.pose_accel.angular.x;
+    desired_accel_(4) = reference_.pose_accel.angular.y;
+    desired_accel_(5) = reference_.pose_accel.angular.z;
   }
   else
   {
     pose_deviation_.setZero();
-    twist_deviation_.noalias() = actual_twist_;
-    desired_pose_accel_.setZero();
+    twist_deviation_.noalias() = twist_;
+    desired_accel_.setZero();
   }
+}
+
+void ImpedanceControllerBase::compute_osim()
+{
+  pinocchio::cholesky::decompose(robot_model_, *robot_data_.get());
+  pinocchio::cholesky::computeMinv(robot_model_, *robot_data_.get());
+
+  actual_inertia_ = (jacobian_ * robot_data_->Minv * jacobian_.transpose())
+                      .completeOrthogonalDecomposition()
+                      .pseudoInverse();
+}
+
+void ImpedanceControllerBase::compute_hamiltonian()
+{
+  // When inertia shaping is disabled, desired_inertia_ is the actual_inertia_.
+  hamiltonian_ = twist_deviation_.transpose() * desired_inertia_ * twist_deviation_;
+  hamiltonian_ += pose_deviation_.transpose() * desired_stiffness_ * pose_deviation_;
+  hamiltonian_ = 0.5 * hamiltonian_;
+
+  hamiltonian_filtered_ = kLPFAlpha * hamiltonian_ + (1.0 - kLPFAlpha) * hamiltonian_filtered_;
+  hamiltonian_derivative_ = (hamiltonian_filtered_ - hamiltonian_last_) / delta_t_;
+  hamiltonian_last_ = hamiltonian_filtered_;
 }
 
 void ImpedanceControllerBase::configure_visualization_marker()

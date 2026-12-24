@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "pinocchio/algorithm/cholesky.hpp"
 #include "pinocchio/algorithm/compute-all-terms.hpp"
 #include "pinocchio/algorithm/crba.hpp"
 #include "pinocchio/algorithm/frames.hpp"  // computeFrameJacobian
@@ -137,8 +138,10 @@ protected:
   virtual void custom_activation() = 0;
 
   /**
-   * @brief Update the robot data while running the controller.
-   * State interfaces are fetch and the Forward Kinematics is computed.
+   * @brief Update the robot data by fetching state interfaces. Compute
+   * joint space inertia, M(q), and nonlinear terms, C(q) and g(q).
+   * Jacobian and Jacobian derivative are computed and task space states
+   * `twist_` and `accel_` are updated too.
    */
   bool update_robot();
 
@@ -149,7 +152,7 @@ protected:
    * The orientation part is computed using Lie algebra (pinocchio::log3),
    * free of gimbal lock errors. Twist deviation is =
    * desired_twist - \f$ J(q)*\dot{q} \f$. This method also updates
-   * desired_pose_accel_.
+   * desired_accel_.
    */
   void update_deviation_and_reference();
 
@@ -170,6 +173,23 @@ protected:
    */
   void configure_visualization_marker();
 
+  /**
+   * @brief Compute the interaction wrench (\$ f_int \$) from inverse dynamics
+   * and joint torques/forces. Must have 'has_effort_states' true.
+   */
+  void estimate_interaction_wrench();
+
+  /**
+   * @brief Compute Operational Space Inertia Matrix (OSIM).
+   * Matrix updated value is stored in `actual_inertia_`.
+   */
+  void compute_osim();
+
+  /**
+   * @brief Compute Cartesian impedance Hamiltonian function
+   */
+  void compute_hamiltonian();
+
   size_t get_dof();
 
   // Parameter defined members
@@ -183,11 +203,7 @@ protected:
   bool visualize_reference_{false};
   // End of parameter defined members
 
-  // Torque low-pass filter alpha for Nyquist frequency.
-  double cmd_lpf_alpha_{0.7585469929947761};
-
-  double acc_lpf_alpha_{0.4399008464884426};
-
+  // Timing
   rclcpp::Time clock_time_last_;
   double delta_t_{0};
 
@@ -221,29 +237,43 @@ protected:
   Matrix6d desired_inertia_;
   // Operational space inertia matrix (osim)
   Matrix6d actual_inertia_;
+  // Desired impedance wrench [forces, torques].T
+  Vector6d impedance_wrench_;
 
-  // Joint to task space geometric Jacobian
-  Matrix6Xd jacobian_;
+  Matrix6Xd jacobian_;  // Joint to task space geometric Jacobian
+  Matrix6Xd jacobian_dt_;
 
   // Task space variables
-  Vector6d actual_pose_;
-  Vector6d actual_twist_;
-  Vector6d actual_twist_last_;
-  Vector6d actual_accel_;
+  Vector6d pose_;
+  Vector6d twist_;
+  Vector6d accel_;
   Vector6d desired_twist_;
-  Vector6d desired_pose_accel_;  // Desired end effector twist derivative
+  Vector6d desired_accel_;  // Desired end effector twist derivative
   Eigen::Quaterniond desired_quaternion_;
   Eigen::Vector3d desired_position_;
-  Vector6d pose_deviation_;   // End effector pose deviation
-  Vector6d twist_deviation_;  // End effector twist deviation
+  Vector6d pose_deviation_;    // End effector pose deviation
+  Vector6d twist_deviation_;   // End effector twist deviation
+  Vector6d estimated_wrench_;  // Interaction wrench estimation
 
   // Joint space state vectors
-  VectorXd robot_q_;        // robot joint positions
-  VectorXd robot_dq_;       // robot joint velocities
-  VectorXd robot_efforts_;  // robot joint efforts (torque or force)
+  VectorXd robot_q_;             // robot joint positions
+  VectorXd robot_dq_;            // robot joint velocities
+  VectorXd robot_dq_last_;       // robot joint velocities (k-1)
+  VectorXd robot_dq_last2_;      // robot joint velocities (k-2)
+  VectorXd robot_ddq_;           // robot joint accelerations
+  VectorXd robot_efforts_;       // robot joint efforts (torque or force)
+  VectorXd robot_efforts_last_;  // robot joint efforts (k-1)
+  VectorXd js_residue_;          // joint space residue for f_int estimation
 
   // Controller command vector (joint space)
   VectorXd effort_commands_;
+
+  /* Port-Hamiltonian variables */
+  // Impedance Hamiltonian function value
+  double hamiltonian_derivative_;
+  double hamiltonian_filtered_;
+  double hamiltonian_last_;
+  double hamiltonian_;
 
 private:
   // Position state interfaces

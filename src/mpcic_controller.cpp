@@ -51,8 +51,6 @@ controller_interface::CallbackReturn MPCIController::read_parameters()
   has_effort_states_ = params_.has_effort_states;
 
   // MPC specific:
-  timestep_ = params_.timestep;
-  cputime_ = timestep_ * 0.5;  // 50% margin
   horizon_ = static_cast<uint8_t>(params_.horizon);
 
   if (params_.stiffness.empty())
@@ -75,14 +73,14 @@ controller_interface::CallbackReturn MPCIController::read_parameters()
 void MPCIController::custom_configuration()
 {
   dof_ = get_dof();
-  status_msg_.data.resize(18, 0.0);
+  status_msg_.data.resize(25, 0.0);
   // Initialize dynamic Eigen members
   tau_desired_.resize(dof_);
-  jacobian_pinv_ = Eigen::MatrixXd::Zero(dof_, kCartesianDim);
-  jacobianT_pinv_ = Eigen::MatrixXd::Zero(kCartesianDim, dof_);
 
-  predictor_ = std::make_shared<TaskspacePredictor>(
-    timestep_, horizon_, end_effector_link_name_, robot_model_);
+  cputime_ = delta_t_ * 0.5;  // timestep 50% margin
+
+  predictor_ =
+    std::make_shared<TaskspacePredictor>(delta_t_, horizon_, end_effector_link_name_, robot_model_);
 
   action_dim_ = static_cast<int>(dof_) * horizon_;
   constraints_dim_ = action_dim_;
@@ -123,12 +121,6 @@ void MPCIController::custom_activation()
 {
   tau_desired_.setZero();
   task_states_.setZero();
-  impedance_wrench_.setZero();
-  estimated_wrench_.setZero();
-
-  // PH related
-  hamiltonian_filtered_ = 0.0;
-  hamiltonian_last_ = 0.0;
 
   assemble_Ln();  // initially depends on Kd an Dd only
   assemble_Aqp();
@@ -158,36 +150,48 @@ controller_interface::CallbackReturn MPCIController::update_effort_commands()
   // run taskspace predictor
   predictor_->predict(robot_q_, robot_dq_, robot_efforts_);
 
+  // run estimator
+  impedance_wrench_.noalias() =
+    desired_stiffness_ * pose_deviation_ + desired_damping_ * twist_deviation_;
+
+  net_effort_.noalias() = estimated_wrench_ - impedance_wrench_;
+
+  // estimator_->update_simulation(
+  //   task_states_, task_desired_.segment(0, kStateSpaceDim), estimated_wrench_);
+
   // update Cost function and QP matrices
   update_references();
   update_Ln(predictor_->get_Cn());
   update_QP();
 
   // Solve SQProblem
-  if (sqp_ret_ != qpOASES::returnValue::RET_QP_SOLVED)
-  {  // Previous iteration failed. Reset tau_0 guess
-    effort_commands_ = jacobian_.transpose() * impedance_wrench_;
-    lbA_qp_.head(dof_) = effort_commands_ - du_max_;
-    ubA_qp_.head(dof_) = effort_commands_ + du_max_;
-  }
-
   sqp_ret_ = sqproblem_->hotstart(
     H_qp_.data(), g_qp_.data(), A_qp_.data(), lb_qp_.data(), ub_qp_.data(), lbA_qp_.data(),
     ubA_qp_.data(), nWSR_qp_, &cputime_qp_);
   sqproblem_->getPrimalSolution(u_qp_.data());
 
-  tau_desired_ = u_qp_.head(dof_);  // use the first action (tau_0)
-  effort_commands_ = cmd_lpf_alpha_ * tau_desired_ + (1.0 - cmd_lpf_alpha_) * effort_commands_;
+  if (sqp_ret_ != qpOASES::returnValue::RET_QP_SOLVED)  // Iteration failed.
+  {
+    tau_desired_ = -jacobian_.transpose() * impedance_wrench_;
+  }
+  else
+  {
+    tau_desired_ = u_qp_.head(dof_);  // use the first action (tau_0)
+  }
 
+  effort_commands_ = kCmdAlpha * tau_desired_ + (1.0 - kCmdAlpha) * effort_commands_;
   /*
   if (debug_)
   {
     RCLCPP_INFO_STREAM(
-      get_node()->get_logger(), "u_qp_: " << std::fixed << std::setprecision(2) << u_qp_);
+      get_node()->get_logger(),
+      "H_qp_: " << std::fixed << std::setprecision(2) << H_qp_);
     debug_ = false;
   }
   */
 
+  compute_osim();
+  desired_inertia_ = actual_inertia_;  // to compute Hamiltonian function
   compute_hamiltonian();
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -238,10 +242,8 @@ void MPCIController::update_QP()
 
 void MPCIController::update_taskstates()
 {
-  actual_pose_.head<3>() = robot_data_.get()->oMf[end_effector_frame_].translation();
-  actual_pose_.tail<3>() = pinocchio::log3(robot_data_.get()->oMf[end_effector_frame_].rotation());
-  task_states_.head<kCartesianDim>() = actual_pose_;
-  task_states_.tail<kCartesianDim>() = actual_twist_;  // updated from the base class
+  task_states_.head<kCartesianDim>() = pose_;
+  task_states_.tail<kCartesianDim>() = twist_;  // updated from the base class
 }
 
 void MPCIController::update_references()
@@ -253,24 +255,39 @@ void MPCIController::update_references()
       task_desired_.segment((k - 1) * kStateSpaceDim, kStateSpaceDim);
   }
 
-  quat_desired_.x() = reference_.pose.orientation.x;
-  quat_desired_.y() = reference_.pose.orientation.y;
-  quat_desired_.z() = reference_.pose.orientation.z;
-  quat_desired_.w() = reference_.pose.orientation.w;
+  if (validate_reference())
+  {
+    quat_desired_.x() = reference_.pose.orientation.x;
+    quat_desired_.y() = reference_.pose.orientation.y;
+    quat_desired_.z() = reference_.pose.orientation.z;
+    quat_desired_.w() = reference_.pose.orientation.w;
 
-  task_desired_(0) = reference_.pose.position.x;
-  task_desired_(1) = reference_.pose.position.y;
-  task_desired_(2) = reference_.pose.position.z;
+    task_desired_(0) = reference_.pose.position.x;
+    task_desired_(1) = reference_.pose.position.y;
+    task_desired_(2) = reference_.pose.position.z;
 
-  log3_desired_ = pinocchio::log3(quat_desired_.toRotationMatrix());
-  task_desired_.segment(3, 3) = log3_desired_;
+    log3_desired_ = pinocchio::log3(quat_desired_.toRotationMatrix());
+    task_desired_.segment(3, 3) = log3_desired_;
+  }
+  else
+  {
+    task_desired_.segment(0, kCartesianDim) = task_states_.head<kCartesianDim>();
+  }
 
+  // Cartesian velocity
   task_desired_(6) = reference_.pose_twist.linear.x;
   task_desired_(7) = reference_.pose_twist.linear.y;
   task_desired_(8) = reference_.pose_twist.linear.z;
   task_desired_(9) = reference_.pose_twist.angular.x;
   task_desired_(10) = reference_.pose_twist.angular.y;
   task_desired_(11) = reference_.pose_twist.angular.z;
+}
+
+bool MPCIController::validate_reference()
+{
+  return !Eigen::Vector3d(
+            reference_.pose.position.x, reference_.pose.position.y, reference_.pose.position.z)
+            .isZero(1e-9);
 }
 
 void MPCIController::publish_status()
@@ -280,57 +297,39 @@ void MPCIController::publish_status()
   // Commands input power
   status_msg_.data[1] = robot_dq_.transpose() * effort_commands_;
   // Interaction power using estimated interaction wrench
-  status_msg_.data[2] = actual_twist_.transpose() * estimated_wrench_;
+  status_msg_.data[2] = twist_.transpose() * estimated_wrench_;
   // Impedance Hamiltonian
   status_msg_.data[3] = hamiltonian_filtered_;
   // Impedance Hamiltonian derivative
   status_msg_.data[4] = hamiltonian_derivative_;
   // Impedance I/O power
-  status_msg_.data[5] = twist_deviation_.transpose() * impedance_wrench_;
+  status_msg_.data[5] = -twist_deviation_.transpose() * impedance_wrench_;
 
-  status_msg_.data[6] = actual_pose_(0);
-  status_msg_.data[7] = actual_pose_(1);
-  status_msg_.data[8] = actual_pose_(2);
-  status_msg_.data[9] = actual_pose_(3);
-  status_msg_.data[10] = actual_pose_(4);
-  status_msg_.data[11] = actual_pose_(5);
+  status_msg_.data[6] = pose_deviation_(0);
+  status_msg_.data[7] = pose_deviation_(1);
+  status_msg_.data[8] = pose_deviation_(2);
+  status_msg_.data[9] = pose_deviation_(3);
+  status_msg_.data[10] = pose_deviation_(4);
+  status_msg_.data[11] = pose_deviation_(5);
 
-  status_msg_.data[12] = tau_desired_(0);
-  status_msg_.data[13] = tau_desired_(1);
+  status_msg_.data[12] = twist_deviation_(0);
+  status_msg_.data[13] = twist_deviation_(1);
+  status_msg_.data[14] = twist_deviation_(2);
+  status_msg_.data[15] = twist_deviation_(3);
+  status_msg_.data[16] = twist_deviation_(4);
+  status_msg_.data[17] = twist_deviation_(5);
 
-  status_msg_.data[16] = cputime_qp_;                 // CPU time spent to solve
-  status_msg_.data[17] = static_cast<int>(sqp_ret_);  // check QP status
+  status_msg_.data[18] = net_effort_(0);
+  status_msg_.data[19] = net_effort_(1);
+  status_msg_.data[20] = net_effort_(2);
+  status_msg_.data[21] = net_effort_(3);
+  status_msg_.data[22] = net_effort_(4);
+  status_msg_.data[23] = net_effort_(5);
+
+  status_msg_.data[24] = static_cast<int>(sqp_ret_);  // check QP status
+  // status_msg_.data[24] = cputime_qp_;
 
   status_rt_publisher_->try_publish(status_msg_);
-}
-
-void MPCIController::compute_hamiltonian()
-{
-  jacobian_pinv_ = jacobian_.completeOrthogonalDecomposition().pseudoInverse();
-  jacobianT_pinv_ = jacobian_.transpose().colPivHouseholderQr().inverse();
-
-  robot_data_->M.triangularView<Eigen::StrictlyLower>() =
-    robot_data_->M.transpose().triangularView<Eigen::StrictlyLower>();
-  desired_inertia_ = jacobianT_pinv_ * robot_data_->M * jacobian_pinv_;
-
-  // When inertia shaping is disabled, desired_inertia_ is the actual_inertia_.
-  hamiltonian_ = twist_deviation_.transpose() * desired_inertia_ * twist_deviation_;
-  hamiltonian_ += pose_deviation_.transpose() * desired_stiffness_ * pose_deviation_;
-  hamiltonian_ = 0.5 * hamiltonian_;
-
-  hamiltonian_filtered_ =
-    cmd_lpf_alpha_ * hamiltonian_ + (1.0 - cmd_lpf_alpha_) * hamiltonian_filtered_;
-  hamiltonian_derivative_ = (hamiltonian_filtered_ - hamiltonian_last_) / delta_t_;
-  hamiltonian_last_ = hamiltonian_filtered_;
-
-  // for status:
-  impedance_wrench_.noalias() =
-    (desired_stiffness_ * pose_deviation_ + desired_damping_ * twist_deviation_) * (-1);
-
-  if (has_effort_states_)
-  {
-    estimated_wrench_.noalias() = jacobianT_pinv_ * (robot_efforts_ - effort_commands_);
-  }
 }
 
 }  // namespace ros2_impedance_controller

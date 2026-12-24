@@ -2,6 +2,16 @@
 Changelog for package ros2_impedance_controller
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+2.2.0 (2026-12-25)
+------------------
+* Refact taskspace acceleration (``accel_``);
+* Add ``NonlinearCartesianController`` with sigmoid-like spring saturation;
+* Refact low pass filters, and add LPF for efforts and velocities;
+* Refact general purpose methods, and add ZSpace identification (wip);
+* Implement Concurrent Learning adaptive parameter estimation (wip);
+* Resolve MPCIC timestep through ros2_control update_rate;
+* Add interaction wrench estimation in the base class;
+
 2.0.0 (2026-05-31)
 ------------------
 * Refact controller with a base class;
