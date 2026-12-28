@@ -2,7 +2,7 @@
 Changelog for package ros2_impedance_controller
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-2.2.0 (2026-12-25)
+2.2.0 (2026-12-28)
 ------------------
 * Refact taskspace acceleration (``accel_``);
 * Add ``NonlinearCartesianController`` with sigmoid-like spring saturation;

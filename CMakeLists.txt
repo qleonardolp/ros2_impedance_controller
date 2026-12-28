@@ -51,7 +51,6 @@ add_library(${PROJECT_NAME} SHARED
   src/basic_cartesian_controller.cpp
   src/nonlinear_cartesian_controller.cpp
   src/cartesian_controller.cpp
-  src/impedance_estimator.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
@@ -147,11 +146,6 @@ else()
 endif()
 
 pluginlib_export_plugin_description_file(controller_interface ros2_impedance_controller.xml)
-
-install(
-  DIRECTORY config
-  DESTINATION share/${PROJECT_NAME}
-)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gmock REQUIRED)
