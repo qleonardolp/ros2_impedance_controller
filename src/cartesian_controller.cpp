@@ -107,7 +107,7 @@ void CartesianController::custom_configuration()
           Eigen::Vector3d(wrench->force.x, wrench->force.y, wrench->force.z);
         sensor_wrench_raw.tail<3>() =
           Eigen::Vector3d(wrench->torque.x, wrench->torque.y, wrench->torque.z);
-        sensor_wrench_ = cmd_lpf_alpha_ * sensor_wrench_raw + (1 - cmd_lpf_alpha_) * sensor_wrench_;
+        sensor_wrench_ = kCmdAlpha * sensor_wrench_raw + (1 - kCmdAlpha) * sensor_wrench_;
       });
   }
 
@@ -121,25 +121,15 @@ void CartesianController::custom_configuration()
   jacobianT_pinv_ = Eigen::MatrixXd::Zero(kCartesianDim, get_dof());
   jsim_jpinv_ = Eigen::MatrixXd::Zero(get_dof(), kCartesianDim);
   jsim_jpinv_dj_ = Eigen::MatrixXd::Zero(get_dof(), get_dof());
-  jacobian_dt_ = Eigen::MatrixXd::Zero(kCartesianDim, get_dof());
 }
 
 void CartesianController::custom_activation()
 {
   // Dynamic size members (joint space dim)
-  jacobian_dt_.setZero();
   twist_compensation_.setZero();
   accel_feedforward_.setZero();
   impedance_torques_.setZero();
   tau_desired_.setZero();
-
-  impedance_wrench_.setZero();
-  estimated_wrench_.setZero();
-
-  // PH related
-  impedance_expected_input_.setZero();
-  hamiltonian_filtered_ = 0.0;
-  hamiltonian_last_ = 0.0;
 }
 
 controller_interface::CallbackReturn CartesianController::update_effort_commands()
@@ -147,16 +137,7 @@ controller_interface::CallbackReturn CartesianController::update_effort_commands
   jacobian_pinv_ = jacobian_.completeOrthogonalDecomposition().pseudoInverse();
   jacobianT_pinv_ = jacobian_.transpose().colPivHouseholderQr().inverse();
 
-  if (has_effort_states_)
-  {
-    estimated_wrench_.noalias() = jacobianT_pinv_ * (robot_efforts_ - effort_commands_);
-  }
-
-  pinocchio::getFrameJacobianTimeVariation(
-    robot_model_, *robot_data_.get(), end_effector_frame_, pinocchio::LOCAL_WORLD_ALIGNED,
-    jacobian_dt_);
-
-  accel_deviation_.noalias() = actual_accel_ - desired_pose_accel_;
+  accel_deviation_.noalias() = accel_ - desired_accel_;
 
   jsim_jpinv_ = robot_data_->M * jacobian_pinv_;
   jsim_jpinv_dj_ = jsim_jpinv_ * jacobian_dt_;
@@ -178,11 +159,11 @@ controller_interface::CallbackReturn CartesianController::update_effort_commands
     desired_inertia_ = actual_inertia_;  // to compute Hamiltonian function
   }
 
-  accel_feedforward_ = jsim_jpinv_ * desired_pose_accel_;
+  accel_feedforward_ = jsim_jpinv_ * desired_accel_;
   twist_compensation_.noalias() = (robot_data_->C - jsim_jpinv_dj_) * robot_dq_;
   tau_desired_ = accel_feedforward_ + impedance_torques_ + twist_compensation_ + robot_data_->g;
 
-  effort_commands_ = cmd_lpf_alpha_ * tau_desired_ + (1.0 - cmd_lpf_alpha_) * effort_commands_;
+  effort_commands_ = kCmdAlpha * tau_desired_ + (1.0 - kCmdAlpha) * effort_commands_;
 
   compute_hamiltonian();
   return controller_interface::CallbackReturn::SUCCESS;
@@ -195,7 +176,7 @@ void CartesianController::publish_status()
   // Commands input power
   status_msg_.data[1] = robot_dq_.transpose() * effort_commands_;
   // Interaction power using F/T Sensor (ground truth)
-  status_msg_.data[2] = actual_twist_.transpose() * sensor_wrench_;
+  status_msg_.data[2] = twist_.transpose() * sensor_wrench_;
   // Impedance Hamiltonian
   status_msg_.data[3] = hamiltonian_filtered_;
   // Impedance Hamiltonian derivative
@@ -218,27 +199,14 @@ void CartesianController::publish_status()
   status_msg_.data[16] = twist_deviation_(4);
   status_msg_.data[17] = twist_deviation_(5);
 
-  status_msg_.data[18] = accel_deviation_(0);
-  status_msg_.data[19] = accel_deviation_(1);
-  status_msg_.data[20] = accel_deviation_(2);
-  status_msg_.data[21] = accel_deviation_(3);
-  status_msg_.data[22] = accel_deviation_(4);
-  status_msg_.data[23] = accel_deviation_(5);
+  status_msg_.data[18] = estimated_wrench_(0);
+  status_msg_.data[19] = estimated_wrench_(1);
+  status_msg_.data[20] = estimated_wrench_(2);
+  status_msg_.data[21] = estimated_wrench_(3);
+  status_msg_.data[22] = estimated_wrench_(4);
+  status_msg_.data[23] = estimated_wrench_(5);
 
   status_rt_publisher_->try_publish(status_msg_);
-}
-
-void CartesianController::compute_hamiltonian()
-{
-  // When inertia shaping is disabled, desired_inertia_ is the actual_inertia_.
-  hamiltonian_ = twist_deviation_.transpose() * desired_inertia_ * twist_deviation_;
-  hamiltonian_ += pose_deviation_.transpose() * desired_stiffness_ * pose_deviation_;
-  hamiltonian_ = 0.5 * hamiltonian_;
-
-  hamiltonian_filtered_ =
-    cmd_lpf_alpha_ * hamiltonian_ + (1.0 - cmd_lpf_alpha_) * hamiltonian_filtered_;
-  hamiltonian_derivative_ = (hamiltonian_filtered_ - hamiltonian_last_) / delta_t_;
-  hamiltonian_last_ = hamiltonian_filtered_;
 }
 
 }  // namespace ros2_impedance_controller

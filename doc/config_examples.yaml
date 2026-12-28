@@ -1,0 +1,134 @@
+ur5_controller:
+  ros__parameters:
+    type: ros2_impedance_controller/CartesianController
+    joints:
+      - shoulder_pan_joint
+      - shoulder_lift_joint
+      - elbow_joint
+      - wrist_1_joint
+      - wrist_2_joint
+      - wrist_3_joint
+    base_link: base_link
+    interaction_link: ee_link
+    ft_sensor_topic: end_effector_ft_sensor
+    stiffness: [490.0, 810.0, 810.0, 120.0, 225.0, 180.0]
+    taskspace_mass: 10.0
+    # stiffness: [400.0, 400.0, 400.0, 70.0, 70.0, 40.0]  # TODO: tuning
+    # damping: [134.16, 134.16, 134.16, 15.086, 15.086, 15.086]
+    # taskspace_mass: 0.0
+    urdf_package: ros2_descriptions
+    urdf_relative_path: /description/urdf/ur5.description.urdf.xacro
+    visualize_reference: true
+
+hyl_controller:
+  ros__parameters:
+    type: ros2_impedance_controller/BasicCartesianController
+    joints:
+      - hfe_joint
+      - kfe_joint
+    base_link: trunk
+    interaction_link: foot
+    stiffness: [810.0, 810.0, 640.0, 0.0, 0.0, 0.0]
+    damping: [180.0, 180.0, 160.0, 0.0, 0.0, 0.0]
+    urdf_package: ros2_descriptions
+    urdf_relative_path: /description/urdf/hyl.description.urdf.xacro
+    visualize_reference: true
+
+bravo7_controller:
+  ros__parameters:
+    type: ros2_impedance_controller/NonlinearCartesianController
+    # is_async: true
+    # update_rate: 250
+    joints:
+      - g_joint
+      - f_joint
+      - e_joint
+      - d_joint
+      - c_joint
+      - b_joint
+    base_link: base_link
+    interaction_link: jaws_base_link
+    stiffness: [500.0, 500.0, 500.0, 50.0, 80.0, 80.0]
+    damping: [0.0, 98.0, 98.0, 14.0, 19.0, 19.0]
+    urdf_package: ros2_descriptions
+    urdf_relative_path: /description/urdf/bravo7.description.urdf.xacro
+    visualize_reference: true
+    spring_force_limit: 180.0  # from the 'dynamic full-extension lift'
+
+## MPCIController
+
+spot_fl_control:
+  ros__parameters:
+    type: ros2_impedance_controller/MPCIController
+    is_async: true
+    update_rate: 500
+    joints:
+      - fl_hipx
+      - fl_hipy
+      - fl_knee
+    base_link: spot_trunk
+    interaction_link: fl_foot
+    stiffness: [3500.0, 3500.0, 4500.0, 0.0, 0.0, 0.0]
+    damping: [90.0, 80.0, 90.0, 0.0, 0.0, 0.0]
+    urdf_package: ros2_descriptions
+    urdf_relative_path: /description/urdf/spot_fl.description.urdf.xacro
+    torque_max: 140.0
+    slew_limit: 0.9
+    horizon: 10
+
+spot_fr_control:
+  ros__parameters:
+    type: ros2_impedance_controller/MPCIController
+    is_async: true
+    update_rate: 500
+    joints:
+      - fr_hipx
+      - fr_hipy
+      - fr_knee
+    base_link: spot_trunk
+    interaction_link: fr_foot
+    stiffness: [3500.0, 3500.0, 4500.0, 0.0, 0.0, 0.0]
+    damping: [90.0, 80.0, 90.0, 0.0, 0.0, 0.0]
+    urdf_package: ros2_descriptions
+    urdf_relative_path: /description/urdf/spot_fr.description.urdf.xacro
+    torque_max: 140.0
+    slew_limit: 0.9
+    horizon: 10
+
+spot_hl_control:
+  ros__parameters:
+    type: ros2_impedance_controller/MPCIController
+    is_async: true
+    update_rate: 500
+    joints:
+      - hl_hipx
+      - hl_hipy
+      - hl_knee
+    base_link: spot_trunk
+    interaction_link: hl_foot
+    stiffness: [3500.0, 3500.0, 4500.0, 0.0, 0.0, 0.0]
+    damping: [90.0, 80.0, 90.0, 0.0, 0.0, 0.0]
+    urdf_package: ros2_descriptions
+    urdf_relative_path: /description/urdf/spot_hl.description.urdf.xacro
+    torque_max: 140.0
+    slew_limit: 0.9
+    horizon: 10
+
+spot_hr_control:
+  ros__parameters:
+    type: ros2_impedance_controller/MPCIController
+    is_async: true
+    update_rate: 500
+    joints:
+      - hr_hipx
+      - hr_hipy
+      - hr_knee
+    base_link: spot_trunk
+    interaction_link: hr_foot
+    stiffness: [3500.0, 3500.0, 4500.0, 0.0, 0.0, 0.0]
+    damping: [90.0, 80.0, 90.0, 0.0, 0.0, 0.0]
+    urdf_package: ros2_descriptions
+    urdf_relative_path: /description/urdf/spot_hr.description.urdf.xacro
+    torque_max: 140.0
+    slew_limit: 0.9
+    horizon: 10
