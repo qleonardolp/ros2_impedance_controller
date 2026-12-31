@@ -247,6 +247,7 @@ protected:
   Vector6d pose_;
   Vector6d twist_;
   Vector6d accel_;
+  Vector6d accel_filt_;
   Vector6d desired_twist_;
   Vector6d desired_accel_;  // Desired end effector twist derivative
   Eigen::Quaterniond desired_quaternion_;
@@ -254,6 +255,7 @@ protected:
   Vector6d pose_deviation_;    // End effector pose deviation
   Vector6d twist_deviation_;   // End effector twist deviation
   Vector6d estimated_wrench_;  // Interaction wrench estimation
+  Vector6d est_wrench_filt_;   // Interaction wrench (filtered)
 
   // Joint space state vectors
   VectorXd robot_q_;             // robot joint positions

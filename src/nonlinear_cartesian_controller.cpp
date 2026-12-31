@@ -89,6 +89,8 @@ controller_interface::CallbackReturn NonlinearCartesianController::update_effort
 {
   update_start_ = steady_clock_->now();
 
+  impedance_residue_ = estimated_wrench_ - impedance_wrench_;
+
   update_stiffness();
   // update_damping();
 
@@ -106,7 +108,7 @@ controller_interface::CallbackReturn NonlinearCartesianController::update_effort
   compute_osim();
   desired_inertia_ = actual_inertia_;  // to compute Hamiltonian function
   compute_hamiltonian();
-  accel_deviation_.noalias() = accel_;
+  accel_deviation_.noalias() = accel_filt_;
   update_end_ = steady_clock_->now();
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -144,7 +146,7 @@ void NonlinearCartesianController::publish_status()
   status_msg_.data[18] = accel_deviation_(0);
   status_msg_.data[19] = accel_deviation_(1);
   status_msg_.data[20] = accel_deviation_(2);
-  status_msg_.data[21] = accel_deviation_(3);
+  status_msg_.data[21] = impedance_residue_(2);
   status_msg_.data[22] = accel_deviation_(4);
   status_msg_.data[23] = accel_deviation_(5);
 

@@ -29,6 +29,8 @@ using Vector6d = Eigen::Matrix<double, kCartesianDim, 1>;
 
 const double kCmdAlpha{0.7585469929947761};  // LPF alpha for Nyquist frequency
 const double kLPFAlpha{0.3858695450950376};  // LPF alpha for 1/10 sampling frequency
+const double kAccAlpha{0.0304590279514212};
+const double kExtAlpha{6.282790547807e-05};
 
 /**
  * \brief Eigen-based Sliding Window

@@ -88,6 +88,9 @@ protected:
   // End effector task space twist derivative
   Vector6d accel_deviation_;
 
+  // Impedance residue := f_{int} - D*\dot{e} - K*e
+  Vector6d impedance_residue_;
+
   // Nonlinear
   // Nominal stiffness
   DiagonalMatrix6d nominal_stiffness_;

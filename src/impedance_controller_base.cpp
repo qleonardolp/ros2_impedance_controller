@@ -180,9 +180,11 @@ controller_interface::CallbackReturn ImpedanceControllerBase::on_activate(
   pose_.setZero();
   twist_.setZero();
   accel_.setZero();
+  accel_filt_.setZero();
 
   impedance_wrench_.setZero();
   estimated_wrench_.setZero();
+  est_wrench_filt_.setZero();
 
   hamiltonian_filtered_ = 0.0;
   hamiltonian_last_ = 0.0;
@@ -350,6 +352,8 @@ bool ImpedanceControllerBase::update_robot()
     jacobian_dt_);
   accel_ = jacobian_ * robot_ddq_ + jacobian_dt_ * robot_dq_;
 
+  accel_filt_ = kAccAlpha * accel_ + (1.0 - kAccAlpha) * accel_filt_;
+
   estimate_interaction_wrench();
   return true;
 }
@@ -370,6 +374,8 @@ void ImpedanceControllerBase::estimate_interaction_wrench()
   // Alt: .fullPivHouseholderQr().solve(-js_residue_);
   estimated_wrench_.noalias() =
     -jacobian_.transpose().completeOrthogonalDecomposition().solve(-js_residue_);
+
+  est_wrench_filt_ = kExtAlpha * estimated_wrench_ + (1.0 - kExtAlpha) * est_wrench_filt_;
 }
 
 void ImpedanceControllerBase::update_deviation_and_reference()
